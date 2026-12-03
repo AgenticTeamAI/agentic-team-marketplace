@@ -1,0 +1,20 @@
+{
+  "name": "agentic-team",
+  "interface": {
+    "displayName": "Agentic Team"
+  },
+  "plugins": [
+    {
+      "name": "agentic-team",
+      "source": {
+        "source": "local",
+        "path": "./plugins/agentic-team"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

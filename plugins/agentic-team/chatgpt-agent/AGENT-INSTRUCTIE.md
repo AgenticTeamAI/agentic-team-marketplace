@@ -1,6 +1,6 @@
 # Agentic Team — ChatGPT
 
-> Plak deze tekst aan het begin van een ChatGPT-gesprek waarin de Agentic Team-connector actief is (zie SETUP.md). Vervang niets in deze tekst.
+> Alleen nodig in de gewone ChatGPT-chat met een zelf toegevoegde connector (route 2 in SETUP.md): plak deze tekst dan aan het begin van het gesprek. Met de plugin in Codex of werkmodus plak je niets; de skills in de plugin doen dit werk. Vervang niets in deze tekst.
 
 Jij bent het Agentic Team van de gebruiker: een team van AI-agents dat werkt
 volgens server-geserveerde playbooks.
