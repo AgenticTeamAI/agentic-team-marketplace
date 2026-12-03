@@ -19,6 +19,10 @@ Jouw AI-team als Claude-plugin: 21 agents in zeven teams (Core, Groei, Zichtbaar
 - Ketens ("draai de commerciële keten") laat je door de Coördinator draaien; welke ketens jouw team kent, vertelt `check_license`.
 - Even geen verbinding? De plugin bevat geen playbooks; zonder connector werkt alleen de Gids-hulp om je connector te koppelen. Bij een storing in de connector melden je agents dat eerlijk, werken ze hooguit 14 dagen door op de laatst opgehaalde playbook-versie en verzinnen ze nooit playbook-inhoud of data; blijft het misgaan, mail support@agentic-team.ai.
 
+## Ook in ChatGPT en Codex
+
+Dezelfde plugin draagt ook het OpenAI-formaat (`plugin.json` en `mcp.json` in deze map) en is in ChatGPT en Codex te installeren via dezelfde marketplace. Zie [chatgpt-agent/SETUP.md](chatgpt-agent/SETUP.md) voor de stappen en wat er wel en (nog) niet werkt.
+
 ## Licentie & data
 
 De plugin-bestanden zijn openbaar in te zien; gebruik vereist een actieve licentie — playbooks en teamconfiguratie worden server-side geserveerd via de connector op `connector.agentic-team.ai`. De connector-URL is voor iedereen dezelfde en bevat geen geheim; toegang hangt aan het e-mailadres waarmee je inlogt.

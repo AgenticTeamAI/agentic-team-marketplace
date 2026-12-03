@@ -1,0 +1,46 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "agentic-team",
+  "version": "1.96.0",
+  "description": "Het Agentic Team: 21 AI-agents in zeven teams (Core, Groei, Zichtbaarheid, Sales, Delivery, Strategie, Backoffice). Installeer deze plugin bij elk abonnement — je licentie bepaalt welke modules actief zijn.",
+  "author": {
+    "name": "Agentic Team",
+    "email": "support@agentic-team.ai"
+  },
+  "homepage": "https://www.agentic-team.ai",
+  "repository": "https://github.com/AgenticTeamAI/agentic-team-marketplace",
+  "license": "Proprietary",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Agentic Team",
+        "shortDescription": "AI agents for your business",
+        "longDescription": "Agentic Team gives a small business a team of 21 specialised AI agents across seven teams (Core, Growth, Visibility, Sales, Delivery, Strategy, Back office): a coordinator that plans your day, plus specialists for sales, marketing, content, delivery, strategy, legal, finance and administration. Ask in plain language and the right agent picks up the task. Each agent's working method is served live by the Agentic Team connector, so every agent always works from the latest version; the plugin itself contains only the team overview. Requires an active Agentic Team licence: you sign in with the email address you were invited on, and your licence decides which modules are active. The agents work in Dutch.",
+        "developerName": "Agentic Team",
+        "category": "Productivity",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "websiteURL": "https://www.agentic-team.ai",
+        "privacyPolicyURL": "https://www.agentic-team.ai/privacy",
+        "termsOfServiceURL": "https://www.agentic-team.ai/productvoorwaarden",
+        "supportURL": "https://www.agentic-team.ai/support",
+        "defaultPrompt": [
+          "Start mijn dag",
+          "Hoe gebruik ik mijn team?",
+          "Welke agents heb ik?"
+        ]
+      },
+      "publication": {
+        "translations": {
+          "nl-NL": {
+            "subtitle": "Jouw AI-team voor je bedrijf",
+            "description": "Agentic Team geeft een klein bedrijf een team van 21 gespecialiseerde AI-agents in zeven teams (Core, Groei, Zichtbaarheid, Sales, Delivery, Strategie, Backoffice): een Coördinator die je dag plant, plus specialisten voor sales, marketing, content, delivery, strategie, juridische zaken, financiën en administratie. Vraag het in gewone taal en de juiste agent pakt het op. De werkwijze van elke agent wordt live geserveerd door de Agentic Team-connector, dus elke agent werkt altijd met de nieuwste versie; de plugin zelf bevat alleen het teamoverzicht. Vereist een actieve Agentic Team-licentie: je logt in op het e-mailadres waarop je bent uitgenodigd, en je licentie bepaalt welke modules actief zijn."
+          }
+        }
+      },
+      "onboardingSkill": "./skills/gids/SKILL.md"
+    }
+  }
+}
