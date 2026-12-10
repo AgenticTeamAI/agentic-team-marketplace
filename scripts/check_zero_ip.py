@@ -76,6 +76,8 @@ REPO_EIGEN = {
     # maar niet in deze lijst, waardoor de dagelijkse Plugin-drift-job vanaf
     # 4 sep 2026 rood stond — vier dagen een guard die niets meer bewaakte.
     ".well-known/tdmrep.json",
+    # Eigenaarschap van de repo (organisatie-inrichting), niet uit de generator.
+    "CODEOWNERS",
 }
 
 # De literals zijn zo geschreven dat ze zichzelf niet matchen: dit bestand
