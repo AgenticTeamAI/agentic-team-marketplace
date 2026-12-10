@@ -10,8 +10,26 @@
 # iemand te zien. Wel automatisch aangemaakt, want dat is het deel dat blijft
 # liggen.
 #
-# Geen cross-repo token nodig: elke repo werkt zichzelf bij met de ingebouwde
-# GITHUB_TOKEN. Arch hoeft dus niets te weten van zijn consumenten.
+# Geen cross-repo token nodig voor de pin zelf: het lezen van agent-architecture
+# loopt via het eigen repo-secret AGENT_ARCH_TOKEN. Arch hoeft dus niets te
+# weten van zijn consumenten.
+#
+# #162: push en PR-aanmaak gebeuren met een kortlevend token van de GitHub App
+# "atai-sync-bot" (secrets SYNC_APP_CLIENT_ID / SYNC_APP_PRIVATE_KEY, in het
+# environment `sync`, dat alleen op `main` draait). Met de ingebouwde
+# GITHUB_TOKEN start GitHub geen vervolg-runs voor wat ermee gepusht wordt —
+# dat voorkomt oneindige workflow-lussen, maar laat de PR-checks hangen op
+# `action_required`. Een App-token is een andere actor en triggert ze wel. De
+# App zelf heeft alleen Contents en Pull requests (schrijven) plus Metadata
+# (lezen); de tokenstap hieronder scoopt het token bovendien tot déze repo en
+# tot alleen die twee rechten. De sign-off op de commit blijft
+# `github-actions[bot]` (ongewijzigd) — alleen de push en de PR-aanmaak lopen
+# via de App. De App mergt of keurt niets goed.
+#
+# Rotatie/eigenaarschap van de private key: Tijmen (org-beheerder). Bij lek of
+# vermoeden daarvan: key intrekken en opnieuw genereren in de App-instellingen
+# van AgenticTeamAI, secret SYNC_APP_PRIVATE_KEY in het environment `sync` van
+# elke repo bijwerken.
 name: sync
 
 on:
@@ -21,13 +39,15 @@ on:
     - cron: '04 7 * * *'
   workflow_dispatch:
 
+# Alleen nog leesrechten nodig: de GITHUB_TOKEN doet zelf geen schrijfactie
+# meer. Push en PR-aanmaak lopen via het App-token uit de stap hieronder.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   sync:
     runs-on: ubuntu-latest
+    environment: sync
     steps:
       # Allebei in een eigen submap: actions/checkout kan niet buiten de
       # workspace schrijven, en een zusterrepo binnen de repo zou door
@@ -36,6 +56,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: eigen
+          # Anders bewaart checkout de GITHUB_TOKEN als git-credential, en zou
+          # de push hieronder stilzwijgend dáármee gaan in plaats van met het
+          # App-token.
+          persist-credentials: false
+
+      # Vóórdat er arch-code draait (de stap "Pin bijwerken" hieronder): een
+      # hook die arch-code daar zou achterlaten, mag straks niet meeliften op
+      # het App-token dat ná die stap in de env van de push-stap staat.
+      - name: Git-hooks uitschakelen (eigen)
+        working-directory: eigen
+        run: git config core.hooksPath /dev/null
 
       - name: Secret aanwezig? (anders harde failure)
         env:
