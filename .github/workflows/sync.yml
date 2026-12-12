@@ -10,8 +10,17 @@
 # iemand te zien. Wel automatisch aangemaakt, want dat is het deel dat blijft
 # liggen.
 #
-# Geen cross-repo token nodig: elke repo werkt zichzelf bij met de ingebouwde
-# GITHUB_TOKEN. Arch hoeft dus niets te weten van zijn consumenten.
+# Elke repo werkt zichzelf bij; arch hoeft niets te weten van zijn consumenten.
+#
+# Twee jobs, omdat de sync-stap hier code uit arch uitvoert:
+#   bijwerken  zonder environment en zonder schrijfsleutel; maakt een patch.
+#   pr         environment `sync` (alleen `main`); toetst de patch aan een
+#              lijst toegestane paden, past hem toe en pusht met het token van
+#              de GitHub App at-sync-bot.
+# Zo ziet code uit arch de App-sleutel nooit. Reden voor de App: op een PR die
+# met het ingebouwde GITHUB_TOKEN is geopend of bijgewerkt starten de checks
+# niet vanzelf. Rotatie: nieuwe sleutel in de App-instellingen,
+# secret vervangen in alle repo's, oude sleutel intrekken.
 name: sync
 
 on:
@@ -22,12 +31,13 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  sync:
+  bijwerken:
     runs-on: ubuntu-latest
+    outputs:
+      veranderd: ${{ steps.patch.outputs.veranderd }}
     steps:
       # Allebei in een eigen submap: actions/checkout kan niet buiten de
       # workspace schrijven, en een zusterrepo binnen de repo zou door
@@ -36,6 +46,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: eigen
+          # Deze job pusht niet, en code uit arch draait hierna: geen token op schijf.
+          persist-credentials: false
 
       - name: Secret aanwezig? (anders harde failure)
         env:
@@ -67,18 +79,95 @@ jobs:
           set -euo pipefail
           python3 scripts/sync_plugin.py
 
-      # Alleen een PR als er iets veranderd is. Een lege PR is ruis, en ruis
-      # zorgt ervoor dat de volgende niet meer gelezen wordt.
-      - name: PR openen als er iets veranderd is
+      # Geen commit en geen push: alleen een patch, voor de tweede job.
+      - name: Patch maken
+        id: patch
         working-directory: eigen
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if git diff --quiet; then
+          git add -A
+          if git diff --cached --quiet; then
+            echo "veranderd=false" >> "$GITHUB_OUTPUT"
             echo "✅ de pin is actueel — niets te doen"
             exit 0
           fi
+          git diff --cached --binary > "$RUNNER_TEMP/sync.patch"
+          echo "veranderd=true" >> "$GITHUB_OUTPUT"
+
+      - name: Patch bewaren
+        if: steps.patch.outputs.veranderd == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sync-patch
+          path: ${{ runner.temp }}/sync.patch
+          retention-days: 1
+
+  pr:
+    needs: bijwerken
+    if: needs.bijwerken.outputs.veranderd == 'true'
+    runs-on: ubuntu-latest
+    environment: sync
+    steps:
+      - name: Check out de repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: eigen
+          # Anders pusht git met het ingebouwde token in plaats van de App.
+          persist-credentials: false
+
+      - name: Patch ophalen
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sync-patch
+          path: ${{ runner.temp }}/sync-patch
+
+      # De patch komt uit een job die code uit arch heeft uitgevoerd en is dus
+      # niet te vertrouwen: alleen de paden die een sync hoort te raken, geen
+      # symlinks of submodules, niets onder .github.
+      - name: Patch toepassen en paden toetsen
+        working-directory: eigen
+        env:
+          TOEGESTAAN: 'agent-architecture\.lock\.json|plugin-manifest\.json|plugins/.+|\.claude-plugin/marketplace\.json|\.agents/plugins/marketplace\.json'
+        run: |
+          set -euo pipefail
+          git apply --index "$RUNNER_TEMP/sync-patch/sync.patch"
+          python3 -I - <<'PY'
+          import os, re, subprocess, sys
+          ok = re.compile(os.environ["TOEGESTAAN"])
+          raw = subprocess.run(["git", "diff", "--cached", "--raw", "--no-renames", "-z"], check=True, capture_output=True).stdout.split(b"\0")
+          fout = []
+          for j in range(0, len(raw) - 1, 2):
+              meta = raw[j].decode().split()
+              pad = raw[j + 1].decode()
+              if (not ok.fullmatch(pad) or any(d == ".." or d.startswith(".git") for d in pad.split("/"))
+                      or meta[1] not in ("100644", "000000") or meta[4] not in ("A", "M", "D")):
+                  fout.append(f"{meta[4]} {meta[1]} {pad}")
+          if fout:
+              print("::error::De sync-patch raakt paden of bestandssoorten die niet mogen:\n  " + "\n  ".join(fout))
+              sys.exit(1)
+          print(f"patch toegestaan ({(len(raw) - 1) // 2} bestanden)")
+          PY
+
+      # Het token geldt alleen voor deze repo.
+      - name: App-token ophalen
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.SYNC_APP_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Alleen een PR als er iets veranderd is. Een lege PR is ruis, en ruis
+      # zorgt ervoor dat de volgende niet meer gelezen wordt.
+      - name: PR openen
+        working-directory: eigen
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          # Laat git hetzelfde token gebruiken als gh, zonder het weg te schrijven.
+          gh auth setup-git
 
           VERSIE=$(jq -er .registryVersion agent-architecture.lock.json)
           git config user.name "github-actions[bot]"
@@ -91,7 +180,7 @@ jobs:
           # binnen — en een poort die altijd rood staat, leest niemand meer.
           # Naam en adres komen uit de git-config hierboven, dus de regel
           # noemt github-actions[bot] en dat is precies wie het ondertekent.
-          git commit -s -m "chore(sync): registry $VERSIE" \
+          git -c core.hooksPath=/dev/null commit -s -m "chore(sync): registry $VERSIE" \
                      -m "Automatisch bijgewerkt door .github/workflows/sync.yml. De diff is inhoud die bij de klant terechtkomt — lees hem."
 
           # De tak heet naar de registryVERSIE, maar de pin bevat ook een
@@ -115,7 +204,7 @@ jobs:
           # hij nog steeds.
           git fetch origin "+refs/heads/${TAK}:refs/remotes/origin/${TAK}" 2>/dev/null || true
           BASIS=$(git rev-parse --quiet --verify "refs/remotes/origin/${TAK}" || true)
-          git push -u origin "${TAK}" --force-with-lease="${TAK}:${BASIS}"
+          git -c core.hooksPath=/dev/null push -u origin "${TAK}" --force-with-lease="${TAK}:${BASIS}"
 
           # Staat er al een PR op DEZE tak, dan is die door de push hierboven
           # bijgewerkt en zijn we klaar. Dit stond eerst als een zoekopdracht
