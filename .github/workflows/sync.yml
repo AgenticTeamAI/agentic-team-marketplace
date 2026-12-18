@@ -30,6 +30,10 @@ on:
     - cron: '04 7 * * *'
   workflow_dispatch:
 
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -293,8 +297,8 @@ jobs:
 
           # Signaal: een sync-PR die langer dan 2 dagen open staat wordt door
           # niemand gelezen. Fout hier is geen reden om te stoppen.
-          OUD=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,headRefName,createdAt,isCrossRepository \
-                  --jq '[.[] | select((.isCrossRepository | not) and (.headRefName | startswith("sync/")) and (.createdAt < ((now - 172800) | todate))) | "#\(.number)"] | join(", ")' 2>/dev/null) || OUD=""
+          OUD=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,headRefName,createdAt,isCrossRepository,baseRefName \
+                  --jq '[.[] | select((.isCrossRepository | not) and .baseRefName == "main" and (.headRefName | startswith("sync/")) and (.createdAt < ((now - 172800) | todate))) | "#\(.number)"] | join(", ")' 2>/dev/null) || OUD=""
           if [ -n "$OUD" ]; then
             echo "::warning::Sync-PR ${OUD} staat al langer dan 2 dagen open en wacht op een mens."
             uitkomst "Let op: sync-PR ${OUD} staat langer dan 2 dagen open."
@@ -349,7 +353,7 @@ jobs:
           PR=""
           GELIJK=""
           for POGING in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            if P=$(gh pr view "$NR" --repo "$GITHUB_REPOSITORY" --json files,changedFiles,headRefOid) \
+            if P=$(gh pr view "$NR" --repo "$GITHUB_REPOSITORY" --json files,changedFiles,headRefOid,isDraft) \
                && [ "$(jq -r .headRefOid <<<"$P")" = "$GEPUSHT" ]; then
               PR="$P"; GELIJK=1; break
             fi
@@ -362,10 +366,11 @@ jobs:
           fi
 
           if ! OORDEEL=$(jq -r --argjson ok "$TOEGESTAAN" '
-                if (.files | length) == 0 then "lege lijst bestanden"
+                if .isDraft then "PR is een draft"
+                elif (.files | length) == 0 then "lege lijst bestanden"
                 elif .changedFiles != (.files | length) then "bestandslijst onvolledig (\(.changedFiles) gemeld, \(.files | length) gezien)"
                 else
-                  ([.files[] | select(.changeType | IN("ADDED", "MODIFIED") | not) | "\(.changeType) \(.path)"]
+                  ([.files[] | select(.changeType != "MODIFIED") | "\(.changeType) \(.path)"]
                    + [.files[] | select(.path | IN($ok[]) | not) | "buiten lijst: \(.path)"])
                   | if length > 0 then "afgewezen: " + join(", ") else "ok" end
                 end' <<<"$PR"); then
