@@ -1,3 +1,12 @@
+## Backlog-item
+
+<!-- Eén regel, zodat het issue bij de merge vanzelf sluit en het Project niet uit de pas loopt:
+     Closes AgenticTeamAI/<repo>#<nummer>          (de laatste PR van het item)
+     Onderdeel van AgenticTeamAI/<repo>#<nummer>   (eerdere PR's van hetzelfde item)
+     Geen item (sync, Dependabot, klein onderhoud)? Schrijf dan: Geen item. -->
+
+Closes AgenticTeamAI/
+
 ## Wat verandert er, en waarom?
 
 <!-- Kort: wat doet deze PR, en welk probleem lost hij op? -->
