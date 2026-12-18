@@ -1,14 +1,14 @@
-# ob63: de pins bijhouden is werk dat niemand op zijn lijstje heeft staan.
+# De pin bijhouden is werk dat niemand op zijn lijstje heeft staan.
 #
-# Gemeten op 8 september 2026: de arch-pin van de site liep 14 registryversies
-# achter en de Obeya-pin 14 commits, inclusief een complete inhoudsronde. De
+# Gemeten op 8 september 2026: een pin liep 14 registryversies achter. De
 # driftpoorten deden hun werk, maar een poort die alleen rood wordt, verplaatst
 # het werk; hij doet het niet.
 #
-# Deze workflow draait de sync en opent er een PR van. Bewust GEEN automatische
-# merge: wat er binnenkomt is inhoud die bij de klant terechtkomt, en dat hoort
-# iemand te zien. Wel automatisch aangemaakt, want dat is het deel dat blijft
-# liggen.
+# Deze workflow draait de sync en opent er een PR van. Automatisch mergen mag
+# alleen als de PR uitsluitend bestanden raakt uit een vaste lijst (stap
+# "Auto-merge aanzetten"); alles daarbuiten is inhoud die bij de klant
+# terechtkomt en wacht op een mens. De merge zelf doet GitHub pas als alle
+# verplichte checks groen zijn.
 #
 # Elke repo werkt zichzelf bij; arch hoeft niets te weten van zijn consumenten.
 #
@@ -29,6 +29,10 @@ on:
     # door elkaar heen lopen.
     - cron: '04 7 * * *'
   workflow_dispatch:
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -161,6 +165,7 @@ jobs:
       # Alleen een PR als er iets veranderd is. Een lege PR is ruis, en ruis
       # zorgt ervoor dat de volgende niet meer gelezen wordt.
       - name: PR openen
+        id: pr
         working-directory: eigen
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -170,9 +175,16 @@ jobs:
           gh auth setup-git
 
           VERSIE=$(jq -er .registryVersion agent-architecture.lock.json)
+          # De versie komt in de tak, de titel en een step-output: alleen een
+          # gewone x.y.z toelaten.
+          if ! [[ "$VERSIE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::registryVersion in het lock-bestand heeft een onverwacht formaat; sync gestopt."
+            exit 1
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           TAK="sync/registry-$VERSIE"
+          echo "tak=${TAK}" >> "$GITHUB_OUTPUT"
           git checkout -b "${TAK}"
           git add -A
           # -s: de DCO-poort eist een Signed-off-by op élke commit in een PR
@@ -194,17 +206,31 @@ jobs:
           # óók als de tak gewoon bestaat en niemand eraan heeft gezeten. De
           # sync faalde daardoor elke dag opnieuw tot de versie een keer
           # opsprong — hij herstelde zichzelf schijnbaar, en juist dat maakte
-          # het onzichtbaar (9 en 10 september 2026, gevonden via
-          # /intern/infra).
+          # het onzichtbaar (9 en 10 september 2026).
           #
           # Daarom de expliciete vorm: haal de tak op en zeg wélke waarde we
           # verwachten. Bestaat hij niet, dan is de verwachting "afwezig" en
-          # klopt dat ook. Bewust geen `--force`: heeft iemand er met de hand
-          # op gecommit, dan hoort deze push te weigeren — nagemeten, dat doet
-          # hij nog steeds.
+          # klopt dat ook. Let op: de lease wordt seconden vóór de push
+          # opgehaald, dus hij beschermt alleen tegen een push in dat venster.
+          # Heeft iemand er eerder met de hand op gecommit, dan haalt de fetch
+          # die commit mee en overschrijft deze push hem. Handmatige commits op
+          # een sync-tak overleven een volgende sync dus niet.
+          # Eerst een eventueel eerder aangezette auto-merge op deze tak uitzetten:
+          # de push hieronder vervangt de kop, en wat daarna op de tak staat is
+          # nog niet getoetst. Een fout hier stopt de stap vóór de push.
+          AAN=$(gh pr list --state open --head "${TAK}" --json number,isCrossRepository,baseRefName,autoMergeRequest \
+                  --jq '.[] | select((.isCrossRepository | not) and .baseRefName == "main" and .autoMergeRequest != null) | .number') \
+            || { echo "::error::Opzoeken van PR's met auto-merge op ${TAK} mislukt; niet gepusht."; exit 1; }
+          for N in $AAN; do
+            gh pr merge "$N" --disable-auto \
+              || { echo "::error::Auto-merge uitzetten voor PR #${N} mislukt; niet gepusht."; exit 1; }
+            echo "::notice::Auto-merge van PR #${N} uitgezet vóór de push."
+          done
           git fetch origin "+refs/heads/${TAK}:refs/remotes/origin/${TAK}" 2>/dev/null || true
           BASIS=$(git rev-parse --quiet --verify "refs/remotes/origin/${TAK}" || true)
           git -c core.hooksPath=/dev/null push -u origin "${TAK}" --force-with-lease="${TAK}:${BASIS}"
+          # De stap hierna wacht tot de PR deze commit als kop heeft.
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
           # Staat er al een PR op DEZE tak, dan is die door de push hierboven
           # bijgewerkt en zijn we klaar. Dit stond eerst als een zoekopdracht
@@ -214,7 +240,8 @@ jobs:
           # for branch ... already exists", en de run werd rood ná een
           # geslaagde push. Nagemeten op 11-09-2026: zoekvorm 0, `--head` 1.
           # `--head` is exact en heeft geen zoeksyntaxis nodig.
-          if [ "$(gh pr list --state open --head "${TAK}" --json number --jq 'length')" != "0" ]; then
+          if [ "$(gh pr list --state open --head "${TAK}" --json number,isCrossRepository,baseRefName \
+                    --jq '[.[] | select((.isCrossRepository | not) and .baseRefName == "main")] | length')" != "0" ]; then
             echo "::notice::De open PR voor ${TAK} is bijgewerkt door deze push."
             exit 0
           fi
@@ -222,7 +249,9 @@ jobs:
           # Een ándere sync-PR open laten staan: twee open sync-PR's zijn
           # verwarrend en dan wordt de oudste genegeerd. Op de takname
           # filteren, niet op de titel — zelfde reden als hierboven.
-          ANDERE=$(gh pr list --state open --json headRefName --jq '[.[] | select(.headRefName | startswith("sync/"))] | length')
+          # Een PR uit een fork met een sync/-naam telt niet mee.
+          ANDERE=$(gh pr list --state open --json headRefName,isCrossRepository,baseRefName \
+                     --jq '[.[] | select((.isCrossRepository | not) and .baseRefName == "main" and (.headRefName | startswith("sync/")))] | length')
           if [ "$ANDERE" != "0" ]; then
             echo "::notice::Er staat al een andere sync-PR open; tak ${TAK} is gepusht maar er is geen tweede PR geopend."
             exit 0
@@ -231,4 +260,135 @@ jobs:
             'De pin liep achter. Deze PR is automatisch gemaakt door `.github/workflows/sync.yml`.' \
             '' \
             '**Lees de diff.** Wat hier binnenkomt is inhoud die bij de klant terechtkomt.' \
-            'Daarom wordt deze PR wel automatisch aangemaakt maar nooit automatisch gemerged.')"
+            'Alleen een PR die uitsluitend vaste, gegenereerde bestanden raakt, krijgt automatisch merge zodra alle verplichte checks groen zijn; alles anders wacht op een mens.')"
+
+      # Auto-merge alleen voor een PR die uitsluitend bestanden uit TOEGESTAAN
+      # raakt (exacte paden, gemeten aan de laatst gemergede sync-PR's). Leeg,
+      # verwijderd, hernoemd of iets daarbuiten: geen auto-merge, de PR wacht
+      # op een mens. Deze stap leest alleen metadata van de PR via de API en
+      # voert nooit code uit de PR-tak uit.
+      #
+      # Volgorde, bewust: eerst auto-merge UITzetten (ongeacht de uitkomst van
+      # de toets, anders blijft een eerder aangezette auto-merge staan terwijl
+      # de tak intussen anders is), dan wachten tot de kop van de PR de zojuist
+      # gepushte commit is, dan de bestanden op DIE kop toetsen, en pas daarna
+      # aanzetten. `--match-head-commit` is alleen een controle op het moment
+      # van aanzetten; het houdt latere pushes niet tegen. Daarom staat de
+      # stap elke run opnieuw uit-dan-aan.
+      #
+      # Een fout bij het peilen of aanzetten, nadat auto-merge is uitgezet, geeft
+      # een waarschuwing en laat de sync niet falen (de PR staat dan al). Mislukt
+      # het opzoeken van de PR of het uitzetten
+      # of het opvragen van de status van auto-merge, dan stopt de stap hard:
+      # dan is niet bekend of een oude auto-merge nog aan staat.
+      - name: Auto-merge aanzetten
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAK: ${{ steps.pr.outputs.tak }}
+          GEPUSHT: ${{ steps.pr.outputs.sha }}
+          TOEGESTAAN: '["agent-architecture.lock.json"]'
+        run: |
+          set -uo pipefail
+          SAMENVATTING="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          PAUZE="${PAUZE:-5}"
+          # Padnamen komen uit de PR: geen stuurtekens of nieuwe regels in het log.
+          schoon() { tr '\r\n' '  ' | tr -c '[:print:]' '?' | cut -c1-400; }
+          uitkomst() { printf '### Auto-merge\n%s\n' "$1" >> "$SAMENVATTING"; }
+
+          # Signaal: een sync-PR die langer dan 2 dagen open staat wordt door
+          # niemand gelezen. Fout hier is geen reden om te stoppen.
+          OUD=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,headRefName,createdAt,isCrossRepository,baseRefName \
+                  --jq '[.[] | select((.isCrossRepository | not) and .baseRefName == "main" and (.headRefName | startswith("sync/")) and (.createdAt < ((now - 172800) | todate))) | "#\(.number)"] | join(", ")' 2>/dev/null) || OUD=""
+          if [ -n "$OUD" ]; then
+            echo "::warning::Sync-PR ${OUD} staat al langer dan 2 dagen open en wacht op een mens."
+            uitkomst "Let op: sync-PR ${OUD} staat langer dan 2 dagen open."
+          fi
+
+          if [ -z "${TAK:-}" ]; then
+            echo "::notice::Geen sync-tak in deze run (pin actueel): geen auto-merge gezet."
+            uitkomst "Geen sync-tak in deze run: geen auto-merge gezet."
+            exit 0
+          fi
+          if [ -z "${GEPUSHT:-}" ]; then
+            echo "::warning::Gepushte commit onbekend: geen auto-merge gezet, de PR wacht op een mens."
+            uitkomst "Waarschuwing: gepushte commit onbekend, geen auto-merge."
+            exit 0
+          fi
+
+          # Mislukt het opzoeken, dan is niet bekend of er een auto-merge aan staat:
+          # hard stoppen (zichtbaar rood) in plaats van doorgaan.
+          if ! NR=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$TAK" \
+                      --json number,isCrossRepository,baseRefName \
+                      --jq '[.[] | select((.isCrossRepository | not) and .baseRefName == "main")] | if length == 1 then .[0].number else empty end'); then
+            echo "::error::PR voor ${TAK} opzoeken mislukt; stap gestopt, onbekend of een eerdere auto-merge nog aan staat."
+            uitkomst "Fout: PR voor ${TAK} opzoeken mislukt; onbekend of een eerdere auto-merge nog aan staat."
+            exit 1
+          fi
+          if [ -z "$NR" ]; then
+            echo "::notice::Geen open PR voor ${TAK} (of meer dan een): geen auto-merge gezet."
+            uitkomst "Geen (enkele) open PR voor ${TAK}: geen auto-merge gezet."
+            exit 0
+          fi
+
+          # Eerst uit, ongeacht wat hierna de toets zegt. Eerst vragen of hij
+          # aan staat, zodat we niet van een foutmelding van GitHub afhangen.
+          if ! AAN=$(gh pr view "$NR" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null'); then
+            echo "::error::Status van auto-merge voor PR #${NR} opvragen mislukt; stap gestopt."
+            uitkomst "Fout: status van auto-merge voor PR #${NR} opvragen mislukt."
+            exit 1
+          fi
+          if [ "$AAN" = "true" ]; then
+            if ! gh pr merge "$NR" --repo "$GITHUB_REPOSITORY" --disable-auto; then
+              echo "::error::Auto-merge uitzetten voor PR #${NR} mislukt; stap gestopt, een eerdere auto-merge staat mogelijk nog aan."
+              uitkomst "Fout: auto-merge uitzetten voor PR #${NR} mislukt; een eerdere auto-merge staat mogelijk nog aan."
+              exit 1
+            fi
+            echo "Auto-merge van PR #${NR} uitgezet."
+          else
+            echo "Auto-merge stond niet aan voor PR #${NR}."
+          fi
+
+          # De kop kan seconden na de push nog de vorige commit zijn: peil
+          # tot hij gelijk is aan wat we net hebben gepusht.
+          PR=""
+          GELIJK=""
+          for POGING in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            if P=$(gh pr view "$NR" --repo "$GITHUB_REPOSITORY" --json files,changedFiles,headRefOid,isDraft) \
+               && [ "$(jq -r .headRefOid <<<"$P")" = "$GEPUSHT" ]; then
+              PR="$P"; GELIJK=1; break
+            fi
+            sleep "$PAUZE"
+          done
+          if [ -z "$GELIJK" ]; then
+            echo "::warning::De kop van PR #${NR} werd niet de gepushte commit ${GEPUSHT:0:7} binnen de wachttijd: geen auto-merge gezet, de PR wacht op een mens."
+            uitkomst "Waarschuwing: kop van PR #${NR} bereikte ${GEPUSHT:0:7} niet; geen auto-merge."
+            exit 0
+          fi
+
+          if ! OORDEEL=$(jq -r --argjson ok "$TOEGESTAAN" '
+                if .isDraft then "PR is een draft"
+                elif (.files | length) == 0 then "lege lijst bestanden"
+                elif .changedFiles != (.files | length) then "bestandslijst onvolledig (\(.changedFiles) gemeld, \(.files | length) gezien)"
+                else
+                  ([.files[] | select(.changeType != "MODIFIED") | "\(.changeType) \(.path)"]
+                   + [.files[] | select(.path | IN($ok[]) | not) | "buiten lijst: \(.path)"])
+                  | if length > 0 then "afgewezen: " + join(", ") else "ok" end
+                end' <<<"$PR"); then
+            echo "::warning::Bestandencontrole van PR #${NR} mislukt: geen auto-merge gezet, de PR wacht op een mens."
+            uitkomst "Waarschuwing: bestandencontrole van PR #${NR} mislukt, geen auto-merge."
+            exit 0
+          fi
+          if [ "$OORDEEL" != "ok" ]; then
+            REDEN=$(printf '%s' "$OORDEEL" | schoon)
+            echo "::notice::PR #${NR} krijgt geen auto-merge en wacht op een mens: ${REDEN}"
+            uitkomst "PR #${NR} afgewezen voor auto-merge, wacht op een mens: ${REDEN}"
+            exit 0
+          fi
+
+          if gh pr merge "$NR" --repo "$GITHUB_REPOSITORY" --auto --merge --match-head-commit "$GEPUSHT"; then
+            echo "::notice::Auto-merge staat aan voor PR #${NR} (commit ${GEPUSHT:0:7}); GitHub merget zodra alle verplichte checks groen zijn."
+            uitkomst "PR #${NR} toegestaan: auto-merge aan op commit ${GEPUSHT:0:7}."
+          else
+            echo "::warning::Auto-merge aanzetten voor PR #${NR} mislukt (onverwachte fout): de PR wacht op een mens."
+            uitkomst "Waarschuwing: auto-merge aanzetten voor PR #${NR} mislukt, de PR wacht op een mens."
+          fi
