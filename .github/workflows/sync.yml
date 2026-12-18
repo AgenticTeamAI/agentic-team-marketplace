@@ -1,7 +1,6 @@
-# ob63: de pins bijhouden is werk dat niemand op zijn lijstje heeft staan.
+# De pin bijhouden is werk dat niemand op zijn lijstje heeft staan.
 #
-# Gemeten op 8 september 2026: de arch-pin van de site liep 14 registryversies
-# achter en de Obeya-pin 14 commits, inclusief een complete inhoudsronde. De
+# Gemeten op 8 september 2026: een pin liep 14 registryversies achter. De
 # driftpoorten deden hun werk, maar een poort die alleen rood wordt, verplaatst
 # het werk; hij doet het niet.
 #
@@ -203,8 +202,7 @@ jobs:
           # óók als de tak gewoon bestaat en niemand eraan heeft gezeten. De
           # sync faalde daardoor elke dag opnieuw tot de versie een keer
           # opsprong — hij herstelde zichzelf schijnbaar, en juist dat maakte
-          # het onzichtbaar (9 en 10 september 2026, gevonden via
-          # /intern/infra).
+          # het onzichtbaar (9 en 10 september 2026).
           #
           # Daarom de expliciete vorm: haal de tak op en zeg wélke waarde we
           # verwachten. Bestaat hij niet, dan is de verwachting "afwezig" en
@@ -213,6 +211,17 @@ jobs:
           # Heeft iemand er eerder met de hand op gecommit, dan haalt de fetch
           # die commit mee en overschrijft deze push hem. Handmatige commits op
           # een sync-tak overleven een volgende sync dus niet.
+          # Eerst een eventueel eerder aangezette auto-merge op deze tak uitzetten:
+          # de push hieronder vervangt de kop, en wat daarna op de tak staat is
+          # nog niet getoetst. Een fout hier stopt de stap vóór de push.
+          AAN=$(gh pr list --state open --head "${TAK}" --json number,isCrossRepository,baseRefName,autoMergeRequest \
+                  --jq '.[] | select((.isCrossRepository | not) and .baseRefName == "main" and .autoMergeRequest != null) | .number') \
+            || { echo "::error::Opzoeken van PR's met auto-merge op ${TAK} mislukt; niet gepusht."; exit 1; }
+          for N in $AAN; do
+            gh pr merge "$N" --disable-auto \
+              || { echo "::error::Auto-merge uitzetten voor PR #${N} mislukt; niet gepusht."; exit 1; }
+            echo "::notice::Auto-merge van PR #${N} uitgezet vóór de push."
+          done
           git fetch origin "+refs/heads/${TAK}:refs/remotes/origin/${TAK}" 2>/dev/null || true
           BASIS=$(git rev-parse --quiet --verify "refs/remotes/origin/${TAK}" || true)
           git -c core.hooksPath=/dev/null push -u origin "${TAK}" --force-with-lease="${TAK}:${BASIS}"
@@ -227,7 +236,8 @@ jobs:
           # for branch ... already exists", en de run werd rood ná een
           # geslaagde push. Nagemeten op 11-09-2026: zoekvorm 0, `--head` 1.
           # `--head` is exact en heeft geen zoeksyntaxis nodig.
-          if [ "$(gh pr list --state open --head "${TAK}" --json number --jq 'length')" != "0" ]; then
+          if [ "$(gh pr list --state open --head "${TAK}" --json number,isCrossRepository,baseRefName \
+                    --jq '[.[] | select((.isCrossRepository | not) and .baseRefName == "main")] | length')" != "0" ]; then
             echo "::notice::De open PR voor ${TAK} is bijgewerkt door deze push."
             exit 0
           fi
@@ -235,7 +245,9 @@ jobs:
           # Een ándere sync-PR open laten staan: twee open sync-PR's zijn
           # verwarrend en dan wordt de oudste genegeerd. Op de takname
           # filteren, niet op de titel — zelfde reden als hierboven.
-          ANDERE=$(gh pr list --state open --json headRefName --jq '[.[] | select(.headRefName | startswith("sync/"))] | length')
+          # Een PR uit een fork met een sync/-naam telt niet mee.
+          ANDERE=$(gh pr list --state open --json headRefName,isCrossRepository,baseRefName \
+                     --jq '[.[] | select((.isCrossRepository | not) and .baseRefName == "main" and (.headRefName | startswith("sync/")))] | length')
           if [ "$ANDERE" != "0" ]; then
             echo "::notice::Er staat al een andere sync-PR open; tak ${TAK} is gepusht maar er is geen tweede PR geopend."
             exit 0
@@ -260,9 +272,10 @@ jobs:
       # van aanzetten; het houdt latere pushes niet tegen. Daarom staat de
       # stap elke run opnieuw uit-dan-aan.
       #
-      # Een onverwachte fout bij opzoeken of aanzetten geeft een waarschuwing
-      # en laat de sync niet falen (de PR staat dan al). Alleen als uitzetten
-      # mislukt om een andere reden dan "stond niet aan" stopt de stap hard:
+      # Een fout bij het peilen of aanzetten, nadat auto-merge is uitgezet, geeft
+      # een waarschuwing en laat de sync niet falen (de PR staat dan al). Mislukt
+      # het opzoeken van de PR of het uitzetten
+      # of het opvragen van de status van auto-merge, dan stopt de stap hard:
       # dan is niet bekend of een oude auto-merge nog aan staat.
       - name: Auto-merge aanzetten
         env:
@@ -298,12 +311,14 @@ jobs:
             exit 0
           fi
 
+          # Mislukt het opzoeken, dan is niet bekend of er een auto-merge aan staat:
+          # hard stoppen (zichtbaar rood) in plaats van doorgaan.
           if ! NR=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$TAK" \
-                      --json number,isCrossRepository \
-                      --jq '[.[] | select(.isCrossRepository | not)] | if length == 1 then .[0].number else empty end'); then
-            echo "::warning::PR voor ${TAK} opzoeken mislukt: geen auto-merge gezet, de PR wacht op een mens."
-            uitkomst "Waarschuwing: PR voor ${TAK} opzoeken mislukt, geen auto-merge."
-            exit 0
+                      --json number,isCrossRepository,baseRefName \
+                      --jq '[.[] | select((.isCrossRepository | not) and .baseRefName == "main")] | if length == 1 then .[0].number else empty end'); then
+            echo "::error::PR voor ${TAK} opzoeken mislukt; stap gestopt, onbekend of een eerdere auto-merge nog aan staat."
+            uitkomst "Fout: PR voor ${TAK} opzoeken mislukt; onbekend of een eerdere auto-merge nog aan staat."
+            exit 1
           fi
           if [ -z "$NR" ]; then
             echo "::notice::Geen open PR voor ${TAK} (of meer dan een): geen auto-merge gezet."
@@ -311,15 +326,22 @@ jobs:
             exit 0
           fi
 
-          # Eerst uit, ongeacht wat hierna de toets zegt.
-          if ! UIT=$(gh pr merge "$NR" --repo "$GITHUB_REPOSITORY" --disable-auto 2>&1); then
-            if printf '%s' "$UIT" | grep -qi 'not enabled'; then
-              echo "Auto-merge stond niet aan voor PR #${NR}."
-            else
-              echo "::error::Auto-merge uitzetten voor PR #${NR} mislukt om een onverwachte reden; stap gestopt: $(printf '%s' "$UIT" | schoon)"
-              uitkomst "Fout: auto-merge uitzetten voor PR #${NR} mislukt; onbekend of een eerdere auto-merge nog aan staat."
+          # Eerst uit, ongeacht wat hierna de toets zegt. Eerst vragen of hij
+          # aan staat, zodat we niet van een foutmelding van GitHub afhangen.
+          if ! AAN=$(gh pr view "$NR" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null'); then
+            echo "::error::Status van auto-merge voor PR #${NR} opvragen mislukt; stap gestopt."
+            uitkomst "Fout: status van auto-merge voor PR #${NR} opvragen mislukt."
+            exit 1
+          fi
+          if [ "$AAN" = "true" ]; then
+            if ! gh pr merge "$NR" --repo "$GITHUB_REPOSITORY" --disable-auto; then
+              echo "::error::Auto-merge uitzetten voor PR #${NR} mislukt; stap gestopt, een eerdere auto-merge staat mogelijk nog aan."
+              uitkomst "Fout: auto-merge uitzetten voor PR #${NR} mislukt; een eerdere auto-merge staat mogelijk nog aan."
               exit 1
             fi
+            echo "Auto-merge van PR #${NR} uitgezet."
+          else
+            echo "Auto-merge stond niet aan voor PR #${NR}."
           fi
 
           # De kop kan seconden na de push nog de vorige commit zijn: peil
