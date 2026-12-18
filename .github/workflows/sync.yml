@@ -5,10 +5,11 @@
 # driftpoorten deden hun werk, maar een poort die alleen rood wordt, verplaatst
 # het werk; hij doet het niet.
 #
-# Deze workflow draait de sync en opent er een PR van. Bewust GEEN automatische
-# merge: wat er binnenkomt is inhoud die bij de klant terechtkomt, en dat hoort
-# iemand te zien. Wel automatisch aangemaakt, want dat is het deel dat blijft
-# liggen.
+# Deze workflow draait de sync en opent er een PR van. Automatisch mergen mag
+# alleen als de PR uitsluitend bestanden raakt uit een vaste lijst (stap
+# "Auto-merge aanzetten"); alles daarbuiten is inhoud die bij de klant
+# terechtkomt en wacht op een mens. De merge zelf doet GitHub pas als alle
+# verplichte checks groen zijn.
 #
 # Elke repo werkt zichzelf bij; arch hoeft niets te weten van zijn consumenten.
 #
@@ -161,6 +162,7 @@ jobs:
       # Alleen een PR als er iets veranderd is. Een lege PR is ruis, en ruis
       # zorgt ervoor dat de volgende niet meer gelezen wordt.
       - name: PR openen
+        id: pr
         working-directory: eigen
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -173,6 +175,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           TAK="sync/registry-$VERSIE"
+          echo "tak=${TAK}" >> "$GITHUB_OUTPUT"
           git checkout -b "${TAK}"
           git add -A
           # -s: de DCO-poort eist een Signed-off-by op élke commit in een PR
@@ -231,4 +234,66 @@ jobs:
             'De pin liep achter. Deze PR is automatisch gemaakt door `.github/workflows/sync.yml`.' \
             '' \
             '**Lees de diff.** Wat hier binnenkomt is inhoud die bij de klant terechtkomt.' \
-            'Daarom wordt deze PR wel automatisch aangemaakt maar nooit automatisch gemerged.')"
+            'Alleen een PR die uitsluitend vaste, gegenereerde bestanden raakt, krijgt automatisch merge zodra alle verplichte checks groen zijn; alles anders wacht op een mens.')"
+
+      # Auto-merge alleen voor een PR die uitsluitend bestanden uit TOEGESTAAN
+      # raakt (exacte paden, gemeten aan de laatst gemergede sync-PR's). Leeg,
+      # verwijderd, hernoemd of iets daarbuiten: geen auto-merge, de PR wacht
+      # op een mens. Deze stap leest alleen metadata van de PR via de API en
+      # voert nooit code uit de PR-tak uit. GitHub merget pas als alle
+      # verplichte checks groen zijn; --match-head-commit bindt dat aan de
+      # commit die hier is getoetst. Een fout hier laat de sync niet falen:
+      # de PR staat dan al, en wacht op een mens.
+      - name: Auto-merge aanzetten
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAK: ${{ steps.pr.outputs.tak }}
+          TOEGESTAAN: '["agent-architecture.lock.json"]'
+        run: |
+          set -uo pipefail
+          # Padnamen komen uit de PR: geen stuurtekens of nieuwe regels in het log.
+          schoon() { tr '\r\n' '  ' | tr -c '[:print:]' '?' | cut -c1-400; }
+
+          if [ -z "${TAK:-}" ]; then
+            echo "::notice::Geen sync-tak in deze run (pin actueel): geen auto-merge gezet."
+            exit 0
+          fi
+
+          if ! NR=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$TAK" \
+                      --json number,isCrossRepository \
+                      --jq '[.[] | select(.isCrossRepository | not)] | if length == 1 then .[0].number else empty end'); then
+            echo "::warning::PR voor ${TAK} opzoeken mislukt: geen auto-merge gezet, de PR wacht op een mens."
+            exit 0
+          fi
+          if [ -z "$NR" ]; then
+            echo "::notice::Geen open PR voor ${TAK} (of meer dan een): geen auto-merge gezet."
+            exit 0
+          fi
+
+          if ! PR=$(gh pr view "$NR" --repo "$GITHUB_REPOSITORY" --json files,changedFiles,headRefOid); then
+            echo "::warning::Bestanden van PR #${NR} ophalen mislukt: geen auto-merge gezet, de PR wacht op een mens."
+            exit 0
+          fi
+
+          if ! OORDEEL=$(jq -r --argjson ok "$TOEGESTAAN" '
+                if (.files | length) == 0 then "lege lijst bestanden"
+                elif .changedFiles != (.files | length) then "bestandslijst onvolledig (\(.changedFiles) gemeld, \(.files | length) gezien)"
+                else
+                  ([.files[] | select(.changeType | IN("ADDED", "MODIFIED") | not) | "\(.changeType) \(.path)"]
+                   + [.files[] | select(.path | IN($ok[]) | not) | "buiten lijst: \(.path)"])
+                  | if length > 0 then "afgewezen: " + join(", ") else "ok" end
+                end' <<<"$PR"); then
+            echo "::warning::Bestandencontrole van PR #${NR} mislukt: geen auto-merge gezet, de PR wacht op een mens."
+            exit 0
+          fi
+          if [ "$OORDEEL" != "ok" ]; then
+            echo "::notice::PR #${NR} krijgt geen auto-merge en wacht op een mens: $(printf '%s' "$OORDEEL" | schoon)"
+            exit 0
+          fi
+
+          SHA=$(jq -r .headRefOid <<<"$PR")
+          if gh pr merge "$NR" --repo "$GITHUB_REPOSITORY" --auto --merge --match-head-commit "$SHA"; then
+            echo "::notice::Auto-merge staat aan voor PR #${NR} (commit ${SHA:0:7}); GitHub merget zodra alle verplichte checks groen zijn."
+          else
+            echo "::warning::Auto-merge aanzetten voor PR #${NR} mislukt: de PR wacht op een mens."
+          fi
