@@ -1,7 +1,7 @@
 {
   "_doc": "Gepinde commit van AgenticTeamAI/agent-architecture waaruit plugins/, .claude-plugin/marketplace.json en plugin-manifest.json zijn gegenereerd (installer/build_plugin.py, backlog s25). CI bouwt opnieuw op precies deze commit en faalt bij verschil, en faalt ook zodra de registry of de generator op arch-main verder is dan de pin. Bijwerken: python3 scripts/sync_plugin.py (altijd ná de merge in arch, op de main-SHA). Niet met de hand bewerken.",
   "repository": "AgenticTeamAI/agent-architecture",
-  "commit": "fdc46dedd5409d7eb235462eae6b92777e05b995",
-  "registryVersion": "1.99.0",
-  "bijgewerkt": "2026-12-22"
+  "commit": "1ffcd121b6c9250be888878b5c4673704a726939",
+  "registryVersion": "1.100.0",
+  "bijgewerkt": "2026-12-24"
 }
