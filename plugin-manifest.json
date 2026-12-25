@@ -1,18 +1,18 @@
 {
   "_doc": "Gegenereerd door installer/build_plugin.py in AgenticTeamAI/agent-architecture — NIET met de hand bewerken. Allowlist van de publieke plugin: elk bestand dat hier niet in staat (en niet in REPO_EIGEN van scripts/check_zero_ip.py) hoort niet in de marketplace-repo. 'buildHash' is de hash over 'bestanden' en moet gelijk zijn aan 'pluginBuildHash' in core/agents.json (validator-check 23).",
   "generator": "installer/build_plugin.py",
-  "registryVersion": "1.99.0",
+  "registryVersion": "1.101.0",
   "serverContract": {
     "check_license": [
       "ketens",
       "volgende_stap"
     ]
   },
-  "buildHash": "44db422d6a4312aa",
+  "buildHash": "19288b349a93a094",
   "bestanden": {
     ".agents/plugins/marketplace.json": "sha256:1fbef4bf9fc5860a908bc130a5b88add15778abc2153aaba5509e05c50d03a63",
     ".claude-plugin/marketplace.json": "sha256:2f54503922d9cce874a5b6c4786c363cc6c8fad437a445c90e70fb073fdba36a",
-    "plugins/agentic-team/.claude-plugin/plugin.json": "sha256:1d2ba93ed787cabea54da61800a7a1f8b651e12e1a3ff47a98f0d4174e963ac3",
+    "plugins/agentic-team/.claude-plugin/plugin.json": "sha256:93da8f09d468255bb9b696f42568d3335eec5d243a021782ea32009ac451e318",
     "plugins/agentic-team/.mcp.json": "sha256:4a9419e3768e75ab2af4cf086f8e7ee624ce6d076c12844a05bbaf9ad9725c78",
     "plugins/agentic-team/README.md": "sha256:1ed67aaaef5a9e46840960a3aea7161e11a85435167f1b573f06a5cd7ba68924",
     "plugins/agentic-team/agents/administratie.md": "sha256:79f2b6f9a04025e0976e0ac5ec56139aeb36714f2e9da2e31ffd696644303d16",
@@ -47,7 +47,7 @@
     "plugins/agentic-team/mistral-agent/SETUP.md": "sha256:961ac291731cbaa43a74bdb645ebedb3c819537b71a9cf0b3881eeaec54fd71f",
     "plugins/agentic-team/notion-agent/AGENT-INSTRUCTIE.md": "sha256:21a7fae3e5effa74056c4aba69719216c8f1324d730bb3953b2d806d6e901e4a",
     "plugins/agentic-team/notion-agent/SETUP.md": "sha256:8dee76e1928190fa0168514b0e694d10ed8593d1e11230cd1725afb198aa26e2",
-    "plugins/agentic-team/plugin.json": "sha256:74e306e58b70f93da032e7bbbf4fe68216b1910e3b58303534a9434103ac5307",
+    "plugins/agentic-team/plugin.json": "sha256:c1be4e86317940c0d0ef89c7b235dab8ec45f74e04857947cc1a80e6975fca3c",
     "plugins/agentic-team/skills/administratie/SKILL.md": "sha256:204edf2287651d1edf88f5bd5cd372e8354b6ce0ace6d9d0760971668bc6ef7a",
     "plugins/agentic-team/skills/ceo-agent/SKILL.md": "sha256:2b4f556f256857dfa085a7f03cd1aba6a2e5906bc3c6831942f80f7a9a0ce702",
     "plugins/agentic-team/skills/content-strateeg/SKILL.md": "sha256:1af7fbea3e8c605663202971bc5ded5d47ad69cf2d4e607bc761766105b39d41",
